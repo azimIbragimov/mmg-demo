@@ -1,6 +1,8 @@
 // Runs MMG's real templates in the browser, with made-up cases kept in localStorage.
 // This file stands in for app/main.py: same pages and rules, no server, no real data.
 (function () {
+  // Public on purpose: these only open the demo. The real site has its own accounts.
+  const DEMO_USERS = { hospital: 'demo', team: 'demo' };
   const B = window.MMG, KEY = 'mmg-demo-1';
   const PRIO = B.priorities, PRED = B.predictions;
   const qs = new URLSearchParams(location.search);
@@ -156,7 +158,7 @@
 
   function page(path, query, extra) {
     const u = user();
-    if (path === '/login' || !u) return ['login.html', {}];
+    if (path === '/login' || !u) return ['login.html', { next: '/', error: null, hint: true, ...extra }];
     if (path === '/') path = u.role === 'team' ? '/team' : '/review';
     const isTeam = u.role === 'team';
     if (path.startsWith('/team') && !isTeam) path = '/review';
@@ -201,11 +203,8 @@
   }
 
   function banner() {
-    const other = db.role === 'team' ? 'hospital' : 'team';
-    const swap = db.role ? `<form method="post" action="/login"><button name="role" value="${other}">${
-      gettext(other === 'team' ? 'Switch to the analysis team' : 'Switch to the hospital')}</button></form>` : '';
-    return `<div class="demo-bar"><p>${gettext('Demo with made-up cases. Nothing you do here leaves your browser.')}</p>${swap}` +
-      `<form method="post" action="/reset"><button>${gettext('Start over')}</button></form></div>`;
+    const reset = `<form method="post" action="/reset"><button>${gettext('Start over')}</button></form>`;
+    return `<div class="demo-bar"><p>${gettext('This is a demo.')}</p>${db.role ? reset : ''}</div>`;
   }
 
   // Server paths in the templates -> files and ?p= links on the static site
@@ -228,7 +227,7 @@
       query_params: Object.fromEntries(url.searchParams) };
     const html = rewrite(env.render(name, ctx))
       .replace('</head>', '<link rel="stylesheet" href="static/demo.css"><link rel="icon" type="image/svg+xml" href="static/icon.svg"></head>')
-      .replace(/<body[^>]*>/, m => m + (name === 'login.html' && !db.role ? banner().replace(/<form[\s\S]*<\/form>/, '') : banner()));
+      .replace(/<body[^>]*>/, m => m + banner());
     const next = new DOMParser().parseFromString(html, 'text/html');
     const scripts = [...next.querySelectorAll('script')];
     scripts.forEach(x => x.remove());
@@ -271,7 +270,13 @@
     if (e.submitter?.name) data.set(e.submitter.name, e.submitter.value);
     const get = k => String(data.get(k) || '');
     let m;
-    if (action === '/login') { db.role = get('role'); audit('login'); return go('/'); }
+    if (action === '/login') {
+      const name = get('username').trim();
+      if (!Object.hasOwn(DEMO_USERS, name) || DEMO_USERS[name] !== get('password')) {
+        return show('/login', { error: gettext('Wrong username or password.') });
+      }
+      db.role = name; audit('login'); return go('/');
+    }
     if (action === '/logout') { db.role = null; return go('/login'); }
     if (action === '/reset') { try { localStorage.removeItem(KEY); } catch (err) { /* nothing stored */ } return location.assign(location.pathname); }
     if (action === '/team/events/read') { db.events.forEach(x => { x.read = 1; }); return go('/team'); }
