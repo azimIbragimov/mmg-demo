@@ -11,7 +11,11 @@
 
   // ---------------------------------------------------------------- store
   let db = null;
-  try { db = JSON.parse(localStorage.getItem(KEY)); } catch (e) { /* start fresh */ }
+  // If the browser blocks localStorage, window.name carries the state from page to page in this tab
+  const TAG = KEY + ':';
+  const inTab = () => (window.name.startsWith(TAG) ? window.name.slice(TAG.length) : null);
+  try { db = JSON.parse(localStorage.getItem(KEY)); } catch (e) { /* blocked */ }
+  try { db = db || JSON.parse(inTab()); } catch (e) { /* start fresh */ }
   if (!db) {
     db = clone(B.seed);
     db.lang = (navigator.language || '').startsWith('uk') ? 'uk' : 'en';
@@ -22,7 +26,10 @@
     [...db.events, ...db.audit].forEach(e => { e.created_at = at(e.created_at); });
     save();
   }
-  function save() { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) { /* private mode */ } }
+  function save() {
+    const s = JSON.stringify(db);
+    try { localStorage.setItem(KEY, s); } catch (e) { window.name = TAG + s; }
+  }
 
   const user = () => (db.role ? { username: db.role, role: db.role } : null);
   const byId = id => db.cases.find(c => c.id === +id);
@@ -212,7 +219,7 @@
   function rewrite(html) {
     return html.replace(/\b(href|src|data-full)="(\/[^"]*)"/g, (m, attr, raw) => {
       const p = raw.replace(/&amp;/g, '&');
-      if (p.startsWith('/static/')) return `${attr}="${p.slice(1)}"`;
+      if (p.startsWith('/static/')) return `${attr}="${p.slice(1)}?v=${B.version}"`;
       const img = p.match(/^\/images\/(.+)\.png\?size=(\w+)/);
       if (img) return `${attr}="images/${img[1]}${img[2] === 'thumb' ? '-thumb' : ''}.jpg"`;
       return attr === 'href' && !p.startsWith('/api/') ? `${attr}="${toUrl(p)}"` : m;
@@ -226,7 +233,7 @@
     ctx.request = { url: { path: path || '/', query: url.search.slice(1) },
       query_params: Object.fromEntries(url.searchParams) };
     const html = rewrite(env.render(name, ctx))
-      .replace('</head>', '<link rel="stylesheet" href="static/demo.css"><link rel="icon" type="image/svg+xml" href="static/icon.svg"></head>')
+      .replace('</head>', `<link rel="stylesheet" href="static/demo.css?v=${B.version}"><link rel="icon" type="image/svg+xml" href="static/icon.svg"></head>`)
       .replace(/<body[^>]*>/, m => m + banner());
     const next = new DOMParser().parseFromString(html, 'text/html');
     const scripts = [...next.querySelectorAll('script')];
@@ -254,6 +261,13 @@
   function onLink(e) {
     const sample = e.target.closest('[data-sample]');
     if (sample) return uploadSample(sample.dataset.sample);
+    const account = e.target.closest('[data-account]');
+    if (account) {   // also the way past a browser that autofills an old saved password
+      const form = document.querySelector('form[action="/login"]');
+      form.elements.username.value = account.dataset.account;
+      form.elements.password.value = DEMO_USERS[account.dataset.account];
+      return form.requestSubmit();
+    }
     const a = e.target.closest('a[href^="/"]');   // links that are not rewritten: API files, script-made links
     if (!a) return;
     e.preventDefault();
@@ -271,14 +285,15 @@
     const get = k => String(data.get(k) || '');
     let m;
     if (action === '/login') {
-      const name = get('username').trim();
-      if (!Object.hasOwn(DEMO_USERS, name) || DEMO_USERS[name] !== get('password')) {
+      // forgiving on purpose: phones capitalise the first letter and add spaces
+      const name = get('username').trim().toLowerCase(), pw = get('password').trim().toLowerCase();
+      if (!Object.keys(DEMO_USERS).includes(name) || DEMO_USERS[name] !== pw) {
         return show('/login', { error: gettext('Wrong username or password.') });
       }
       db.role = name; audit('login'); return go('/');
     }
     if (action === '/logout') { db.role = null; return go('/login'); }
-    if (action === '/reset') { try { localStorage.removeItem(KEY); } catch (err) { /* nothing stored */ } return location.assign(location.pathname); }
+    if (action === '/reset') { try { localStorage.removeItem(KEY); } catch (err) { /* blocked */ } window.name = ''; return location.assign(location.pathname); }
     if (action === '/team/events/read') { db.events.forEach(x => { x.read = 1; }); return go('/team'); }
     if ((m = action?.match(/^\/cases\/(\d+)\/review$/))) return go(review(byId(m[1]), get('decision'), get('comment')));
     if ((m = action?.match(/^\/team\/cases\/(\d+)\/classify$/))) {

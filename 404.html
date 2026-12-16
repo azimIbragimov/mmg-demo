@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>MMG demo</title>
+  <script>
+    // Old links such as /login or /cases/5 open the same page in the demo
+    location.replace('/?p=' + encodeURIComponent(location.pathname + location.search));
+  </script>
+</head>
+<body><a href="/">MMG demo</a></body>
+</html>
