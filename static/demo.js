@@ -1,8 +1,19 @@
 // Runs MMG's real templates in the browser, with made-up cases kept in localStorage.
 // This file stands in for app/main.py: same pages and rules, no server, no real data.
 (function () {
-  // Public on purpose: these only open the demo. The real site has its own accounts.
-  const DEMO_USERS = { hospital: 'demo', team: 'demo' };
+  // Salted PBKDF2 hashes: this file is public, so the passwords themselves must never appear here.
+  const DEMO_USERS = {
+    hospital: ['fcb7e94d37e17bc574d2a28b7a1a2cbd', 'cb6855b8d3c2471d08f075db34ae7290feef11586a9409718f286511b51b1cdd'],
+    team: ['57f0dc3e61b72b8d6399c70be961cdae', 'f9b39a431759f3f56a7a5adc0b39ec0254b43b4cf064e875ff1bfea5a096805d'],
+  };
+  const hex = s => Uint8Array.from(s.match(/../g), x => parseInt(x, 16));
+  async function passwordOk(name, password) {
+    if (!Object.keys(DEMO_USERS).includes(name)) return false;
+    const [salt, hash] = DEMO_USERS[name];
+    const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']);
+    const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: hex(salt), iterations: 300000 }, key, 256);
+    return [...new Uint8Array(bits)].map(b => b.toString(16).padStart(2, '0')).join('') === hash;
+  }
   const B = window.MMG, KEY = 'mmg-demo-1';
   const PRIO = B.priorities, PRED = B.predictions;
   const qs = new URLSearchParams(location.search);
@@ -261,13 +272,6 @@
   function onLink(e) {
     const sample = e.target.closest('[data-sample]');
     if (sample) return uploadSample(sample.dataset.sample);
-    const account = e.target.closest('[data-account]');
-    if (account) {   // also the way past a browser that autofills an old saved password
-      const form = document.querySelector('form[action="/login"]');
-      form.elements.username.value = account.dataset.account;
-      form.elements.password.value = DEMO_USERS[account.dataset.account];
-      return form.requestSubmit();
-    }
     const a = e.target.closest('a[href^="/"]');   // links that are not rewritten: API files, script-made links
     if (!a) return;
     e.preventDefault();
@@ -285,9 +289,9 @@
     const get = k => String(data.get(k) || '');
     let m;
     if (action === '/login') {
-      // forgiving on purpose: phones capitalise the first letter and add spaces
-      const name = get('username').trim().toLowerCase(), pw = get('password').trim().toLowerCase();
-      if (!Object.keys(DEMO_USERS).includes(name) || DEMO_USERS[name] !== pw) {
+      // phones capitalise the first letter of a username, and copying often adds spaces
+      const name = get('username').trim().toLowerCase();
+      if (!await passwordOk(name, get('password').trim())) {
         return show('/login', { error: gettext('Wrong username or password.') });
       }
       db.role = name; audit('login'); return go('/');
